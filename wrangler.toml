@@ -11,7 +11,7 @@ not_found_handling = "single-page-application"
 [[d1_databases]]
 binding = "DB"
 database_name = "aimerge2-db"
-database_id = "REPLACE_WITH_NEW_D1_DATABASE_ID"
+database_id = "5c595482-acfc-46ec-8edf-809aefd0e7a4"
 migrations_dir = "migrations"
 
 # Optional R2/KV bindings can be enabled after creating new Cloudflare resources.
