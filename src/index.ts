@@ -1,6 +1,8 @@
 /// <reference types="@cloudflare/workers-types" />
 
+import { authRoute, currentUser } from './auth';
 interface Env {
+  ADMIN_SETUP_KEY?: string;
   DB: D1Database;
   ASSETS: Fetcher;
 }
@@ -13,6 +15,8 @@ const json = (data: unknown, status = 200) => new Response(JSON.stringify(data),
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
+    if(url.pathname.startsWith("/api/auth/")) return authRoute(request,env);
+    if(url.pathname.startsWith("/api/admin/")) { const u=await currentUser(request,env); if(!u||u.role!=="admin"||u.email!=="cyber924@naver.com") return json({ok:false,error:"관리자 권한이 필요합니다."},403); if(url.pathname==="/api/admin/overview"&&request.method==="GET"){const [users,topics]=await Promise.all([env.DB.prepare("SELECT count(*) AS n FROM users").first(),env.DB.prepare("SELECT count(*) AS n FROM topics").first()]);return json({ok:true,users:users?.n,topics:topics?.n});} return json({ok:false,error:"not_found"},404); }
     if (url.pathname === "/api/health") {
       return json({ ok: true, service: "aimerge2-api", version: "0.1.0", timestamp: new Date().toISOString() });
     }
