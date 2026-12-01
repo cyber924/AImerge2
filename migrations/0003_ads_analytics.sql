@@ -30,3 +30,6 @@ CREATE TABLE IF NOT EXISTS analytics_events (
 CREATE INDEX IF NOT EXISTS idx_analytics_created ON analytics_events(created_at,event_type);
 CREATE INDEX IF NOT EXISTS idx_analytics_topic ON analytics_events(topic_id,created_at);
 CREATE INDEX IF NOT EXISTS idx_analytics_ad ON analytics_events(ad_id,created_at);
+
+INSERT OR IGNORE INTO advertisements(id,name,title,description,image_url,target_url,placement,status,sort_order)
+VALUES('sample-aimerge-partner','AIMerge 샘플 파트너 광고','당신의 다음 인사이트를 발견하세요','브랜드와 지식을 연결하는 프리미엄 파트너십을 만나보세요.',NULL,NULL,'article_sidebar','draft',0);
