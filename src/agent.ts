@@ -25,6 +25,25 @@ export async function agentRoute(req:Request,env:Env):Promise<Response|null>{
   const found=await env.DB.prepare("SELECT t.id,t.title,t.summary,t.body_md,t.published_at,c.name category FROM topics t JOIN categories c ON c.id=t.category_id WHERE t.status='published'"+where+" ORDER BY t.published_at DESC LIMIT 6").bind(...searchArgs).all();
   let memoryText="";if(user){const mem=await env.DB.prepare("SELECT memory_text FROM agent_memories WHERE user_id=? AND is_active=1 ORDER BY updated_at DESC LIMIT 12").bind(user.id).all();memoryText=(mem.results||[]).map((x:any)=>x.memory_text).join("\n");}
   let reply="";
+  if(/AIMerge의 주요 기능|AIMerge 주요 기능|주요 기능을 설명|플랫폼 기능을 설명|플랫폼 소개/.test(message)){
+   reply="AIMerge는 AI 기반 지식·콘텐츠 플랫폼입니다.\n\n1. **주제별 콘텐츠 탐색** — AI·기술, 경제·트렌드, 시사·이슈, 여행·라이프, 건강·웰니스 등 분야별 콘텐츠를 탐색하고 상세 페이지에서 읽을 수 있습니다.\n2. **AI 브리핑** — 복잡한 이슈를 핵심과 맥락 중심으로 정리한 브리핑 콘텐츠를 제공합니다.\n3. **맞춤형 지식 발견** — 공개 콘텐츠를 검색하고 관심 분야의 인사이트를 찾아볼 수 있습니다.\n4. **데이터 인사이트** — 데이터와 차트를 통해 주요 흐름을 시각적으로 살펴보는 경험을 제공합니다.\n5. **마일로 에이전트** — AIMerge 사용법과 공개 콘텐츠에 관해 질문할 수 있는 통합형 AI 도우미입니다.\n\n**관리자 기능:** 권한이 부여된 관리자는 AI 콘텐츠 초안 생성, 콘텐츠 편집·발행, 운영 현황 확인 등 관리 작업을 수행할 수 있습니다. 방문자는 공개 콘텐츠와 공개 지식 모드만 이용할 수 있습니다.\n\n처음 이용하신다면 주제별 콘텐츠를 둘러보고, 궁금한 내용은 마일로에게 자연어로 질문해 보세요.";
+  }
+  else if(admin&&/(AI\\s*브리핑|브리핑).*(초안|작성|생성)|(초안|작성|생성).*(AI\\s*브리핑|브리핑)/i.test(message)){
+   const source=await env.DB.prepare("SELECT title,summary,body_md FROM topics WHERE status='published' ORDER BY published_at DESC LIMIT 8").all<any>();
+   if(!source.results?.length){reply="AI 브리핑 초안을 만들 공개 발행 콘텐츠가 아직 없습니다. 먼저 콘텐츠를 발행하면 해당 자료를 근거로 브리핑 초안을 생성할 수 있습니다.";}
+   else{
+    const material=source.results.map((x:any)=>"제목: "+x.title+"\\n요약: "+x.summary+"\\n본문: "+String(x.body_md||"").slice(0,1200)).join("\\n\\n---\\n\\n");
+    const generated=await answer(env,"당신은 AIMerge의 전문 편집자입니다. 아래에 제공된 공개 발행 콘텐츠만 근거로 하나의 통합 AI 브리핑 초안을 한국어로 작성하세요. 외부의 최신 사실, 날짜, 수치, 인용, 출처를 지어내지 마세요. 자료에 없는 내용은 추정하지 마세요. 중복 주제를 묶고 핵심 동향, 배경, 시사점, 확인할 사항 순서로 구성하세요. Markdown 형식으로 작성하고 반드시 다음 형식을 지키세요.\\nTITLE: 55자 이내 제목\\nSUMMARY: 2~3문장 요약\\nBODY: 1000~1600자 본문. 근거가 된 원문 제목을 마지막에 '참고한 AIMerge 콘텐츠'로 열거하세요.\\n\\n공개 발행 자료:\\n"+material);
+    const title=(generated.match(/TITLE:\\s*([^\\n]+)/i)?.[1]||"AI 브리핑 · 주요 콘텐츠 핵심 정리").trim().slice(0,220);
+    const summary=(generated.match(/SUMMARY:\\s*([\\s\\S]*?)(?=BODY:|$)/i)?.[1]||"공개 발행 콘텐츠를 바탕으로 주요 흐름과 시사점을 정리한 AI 브리핑 초안입니다.").trim().slice(0,1200);
+    const body=(generated.split(/BODY:/i)[1]||generated).trim();
+    const cat=await env.DB.prepare("SELECT id FROM categories WHERE slug='ai-briefing' OR name LIKE '%AI 브리핑%' LIMIT 1").first<any>();
+    if(!cat)throw Error("AI 브리핑 카테고리를 찾을 수 없습니다.");
+    const id=crypto.randomUUID();
+    await env.DB.prepare("INSERT INTO topics(id,author_id,category_id,title,slug,summary,body_md,content_type,status) VALUES(?,?,?,?,?,?,?,?, 'draft')").bind(id,user!.id,cat.id,title,id,summary,body,"briefing").run();
+    reply="AI 브리핑 초안을 생성해 임시저장했습니다.\\n\\n제목: "+title+"\\n분야: AI 브리핑\\n상태: 임시저장\\n콘텐츠 ID: "+id+"\\n\\n관리자 콘텐츠 관리에서 내용을 검토한 뒤 발행해 주세요. 이번 초안은 AIMerge에 이미 공개 발행된 콘텐츠를 근거로 작성했습니다.";
+   }
+  }
   if(admin&&/(플랫폼 현황|운영 현황|통계|콘텐츠 현황)/.test(message)){const [a,c,pub,draft,jobs]=await Promise.all([env.DB.prepare("SELECT count(*) n FROM users").first<any>(),env.DB.prepare("SELECT count(*) n FROM topics").first<any>(),env.DB.prepare("SELECT count(*) n FROM topics WHERE status='published'").first<any>(),env.DB.prepare("SELECT count(*) n FROM topics WHERE status='draft'").first<any>(),env.DB.prepare("SELECT count(*) n FROM ai_jobs WHERE status='failed'").first<any>()]);reply="AIMerge 운영 현황입니다.\n\n- 회원: "+a?.n+"명\n- 전체 콘텐츠: "+c?.n+"건\n- 공개 발행: "+pub?.n+"건\n- 임시저장: "+draft?.n+"건\n- 실패한 AI 작업: "+jobs?.n+"건";}
   else if(admin&&/발행\s+[a-f0-9-]{8,}/i.test(message)){const id=message.match(/발행\s+([a-f0-9-]{8,})/i)?.[1]||"";const r=await env.DB.prepare("UPDATE topics SET status='published',published_at=COALESCE(published_at,datetime('now')),updated_at=datetime('now') WHERE id=? AND status IN ('draft','scheduled')").bind(id).run();reply=r.meta.changes?"콘텐츠를 공개 발행했습니다. ID: "+id:"해당 ID의 임시저장 또는 예약 콘텐츠를 찾지 못했습니다.";}
   else if(admin&&/(기억해|이걸 기억|기억 저장)/.test(message)){const memory=message.replace(/^(마일로야[, ]*)?(기억해|이걸 기억해?|기억 저장)[:： ]*/,"").trim();if(memory.length<3)reply="기억할 내용을 '기억해: 경제 브리핑은 전문적인 문체로 작성'처럼 입력해 주세요.";else{await env.DB.prepare("INSERT INTO agent_memories(id,user_id,memory_type,memory_text) VALUES(?,?,'preference',?)").bind(crypto.randomUUID(),user!.id,memory.slice(0,500)).run();reply="요청하신 내용을 사용자 기억에 저장했습니다. 다음 대화부터 참고하겠습니다.";}}
