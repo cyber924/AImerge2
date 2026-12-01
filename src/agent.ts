@@ -79,7 +79,7 @@ export async function agentRoute(req:Request,env:Env):Promise<Response|null>{
     return {title,summary,body,tags};
    };
    const articles=[await makeArticle(angle1,1),await makeArticle(angle2,2)];
-   const norm=(v:string)=>v.toLocaleLowerCase().replace(/\\s|\\p{P}|\\p{S}/gu,"");
+   const norm=(v:string)=>v.toLocaleLowerCase().replace(/\s|\p{P}|\p{S}/gu,"");
    if(norm(articles[0].title)===norm(articles[1].title))throw Error("두 콘텐츠 제목이 중복되어 발행을 중단했습니다.");
    const recentSet=new Set(recentTitles.map((x:string)=>norm(x)));
    if(articles.some(a=>recentSet.has(norm(a.title))))throw Error("최근 발행 콘텐츠와 제목이 중복되어 발행을 중단했습니다. 다시 생성해 주세요.");
