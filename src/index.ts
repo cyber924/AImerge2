@@ -20,7 +20,8 @@ export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     if (url.pathname === "/robots.txt" && request.method === "GET") {
-      const nl = String.fromCharCode(10);\n      const body = ["User-agent: *","Allow: /","Disallow: /admin","Disallow: /login","Disallow: /register","Sitemap: " + url.origin + "/sitemap.xml"].join(nl) + nl;
+      const nl = String.fromCharCode(10);
+      const body = ["User-agent: *","Allow: /","Disallow: /admin","Disallow: /login","Disallow: /register","Sitemap: " + url.origin + "/sitemap.xml"].join(nl) + nl;
       return new Response(body, { headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "public, max-age=3600" } });
     }
     if (url.pathname === "/sitemap.xml" && request.method === "GET") {
