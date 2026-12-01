@@ -3,7 +3,7 @@ interface Env { DB:D1Database; GEMINI_API_KEY?:string; GEMINI_MODEL?:string }
 const out=(data:unknown,status=200)=>Response.json(data,{status,headers:{"cache-control":"no-store"}});
 const txt=(v:unknown,n=4000)=>typeof v==="string"?v.trim().slice(0,n):"";
 const adminEmail="cyber924@naver.com";
-async function answer(env:Env,prompt:string){if(!env.GEMINI_API_KEY||!env.GEMINI_MODEL)return "현재 AI 답변 기능이 설정되지 않았습니다. 관리자에게 Gemini 환경변수 설정을 요청해 주세요.";const model=env.GEMINI_MODEL.replace(/^models\//,"");const r=await fetch("https://generativelanguage.googleapis.com/v1beta/models/"+model+":generateContent",{method:"POST",headers:{"content-type":"application/json","x-goog-api-key":env.GEMINI_API_KEY},body:JSON.stringify({contents:[{parts:[{text:prompt}]}],generationConfig:{temperature:.45,maxOutputTokens:1800}})});if(!r.ok)throw Error("Gemini 호출 오류 "+r.status);const d=await r.json() as {candidates?:{content?:{parts?:{text?:string}[]}}[]};return d.candidates?.[0]?.content?.parts?.map(x=>x.text||"").join("").trim()||"답변을 생성하지 못했습니다.";}
+async function answer(env:Env,prompt:string){if(!env.GEMINI_API_KEY||!env.GEMINI_MODEL)return "현재 AI 답변 기능이 설정되지 않았습니다. 관리자에게 Gemini 환경변수 설정을 요청해 주세요.";const model=env.GEMINI_MODEL.replace(/^models\//,"");const r=await fetch("https://generativelanguage.googleapis.com/v1beta/models/"+model+":generateContent",{method:"POST",headers:{"content-type":"application/json","x-goog-api-key":env.GEMINI_API_KEY},body:JSON.stringify({contents:[{parts:[{text:prompt}]}],generationConfig:{temperature:.45,maxOutputTokens:4096}})});if(!r.ok)throw Error("Gemini 호출 오류 "+r.status);const d=await r.json() as {candidates?:{content?:{parts?:{text?:string}[]}}[]};return d.candidates?.[0]?.content?.parts?.map(x=>x.text||"").join("").trim()||"답변을 생성하지 못했습니다.";}
 export async function agentRoute(req:Request,env:Env):Promise<Response|null>{
  const u=new URL(req.url),p=u.pathname,m=req.method;if(!p.startsWith("/api/agent/"))return null;
  try{
@@ -43,13 +43,36 @@ export async function agentRoute(req:Request,env:Env):Promise<Response|null>{
    const angle2=(topicRaw.match(/ANGLE2:\s*([^\n]+)/i)?.[1]||"향후 전망과 기업·소비자에 미치는 영향").trim();
    if(topic.length<5)throw Error("주제 생성 결과를 확인할 수 없어 저장하지 않았습니다.");
    const makeArticle=async(angle:string,index:number)=>{
-    const raw=await answer(env,"당신은 AIMerge의 전문 매거진 편집자이자 분야별 전문 필자입니다. 아래 주제로 한국어 전문 콘텐츠 한 편을 작성하세요.\n분야: "+category.name+"\n공통 주제: "+topic+"\n이번 글의 고유 관점: "+angle+"\n다른 글과 제목·논지·사례가 겹치지 않게 작성하세요. 본문은 공백 포함 약 1,500~2,000자, 독창적인 제목, 2~3문장 요약, 명확한 Markdown 소제목 3개 이상으로 구성하세요. 근거 없는 최신 수치·날짜·인용·출처를 만들지 말고, 일반적 분석과 확인된 사실을 구분하세요. 결과는 반드시 다음 형식으로 출력하세요.\nTITLE: 제목\nSUMMARY: 요약\nBODY:\n본문 전체\nTAGS: 태그1, 태그2, 태그3");
+    const prompt="당신은 AIMerge의 전문 매거진 편집자입니다. 한국어 전문 콘텐츠 한 편을 작성하세요.\n분야: "+category.name+"\n공통 주제: "+topic+"\n이 글의 차별화된 관점: "+angle+"\n다른 글과 제목·논지·사례가 겹치지 않게 하세요. 본문은 공백 포함 1,500~2,000자 정도로 충분히 작성하고, 독창적인 제목, 2~3문장 요약, Markdown 소제목 3개 이상을 포함하세요. 근거 없는 최신 수치·날짜·인용·출처를 만들지 마세요.\n아래 구분 표기를 사용하되, 표기 외의 설명은 쓰지 마세요.\n[제목]\n제목 한 줄\n[요약]\n요약 2~3문장\n[본문]\n본문 전체\n[태그]\n태그1, 태그2, 태그3";
+    const raw=await answer(env,prompt);
     if(raw.startsWith("현재 AI 답변 기능이 설정되지 않았습니다."))throw Error(raw);
-    const title=(raw.match(/TITLE:\s*([^\n]+)/i)?.[1]||"").trim().slice(0,220);
-    const summary=(raw.match(/SUMMARY:\s*([\s\S]*?)(?=BODY:|$)/i)?.[1]||"").trim().slice(0,1200);
-    const body=(raw.match(/BODY:\s*([\s\S]*?)(?=TAGS:|$)/i)?.[1]||"").trim().slice(0,60000);
-    const tags=(raw.match(/TAGS:\s*([^\n]+)/i)?.[1]||category.name).trim().slice(0,500);
-    if(title.length<5||summary.length<20||body.length<700)throw Error("콘텐츠 "+index+"의 생성 결과가 충분하지 않아 저장하지 않았습니다. 다시 요청해 주세요.");
+    const clean=raw.replace(/```(?:markdown|md|text)?/gi,"").replace(/```/g,"").trim();
+    const section=(label:string,next:string[])=>{
+     const escaped=label.replace(/[.*+?^${}()|[\]\\]/g,"\\$&");
+     const stop=next.map(x=>x.replace(/[.*+?^${}()|[\]\\]/g,"\\$&")).join("|");
+     const re=new RegExp("(?:\\["+escaped+"\\]|"+escaped+"\\s*:)\\s*([\\s\\S]*?)(?=\\n\\s*(?:\\["+stop+"\\]|"+stop+"\\s*:)|$)","i");
+     return (clean.match(re)?.[1]||"").trim();
+    };
+    let title=section("제목",["요약","본문","태그"]);
+    let summary=section("요약",["본문","태그"]);
+    let body=section("본문",["태그"]);
+    let tags=section("태그",[]);
+    if(!title)title=(clean.match(/^\s*#?\s*(?:제목\s*[:：]\s*)?([^\n#][^\n]{4,})/m)?.[1]||"").trim();
+    if(!body){
+     const bodyMatch=clean.match(/(?:^|\n)\s*(?:본문|내용)\s*[:：]?\s*\n?([\s\S]+)/i);
+     body=(bodyMatch?.[1]||clean).trim();
+     body=body.replace(/^\s*(?:제목|요약)\s*[:：][^\n]*\n?/i,"").replace(/^\s*\[[^\]]+\]\s*\n?/,"");
+    }
+    if(!summary&&body)summary=body.split(/(?<=[.!?다요])\s+/).slice(0,2).join(" ").slice(0,500);
+    if(!title)title=topic+" — "+angle;
+    if(!tags)tags=category.name+", 전문 분석, 인사이트";
+    title=title.replace(/^["'「]|["'」]$/g,"").trim().slice(0,220);
+    summary=summary.trim().slice(0,1200);
+    body=body.replace(/^\s*\[본문\]\s*/i,"").trim().slice(0,60000);
+    if(title.length<5||summary.length<20||body.length<500){
+     console.error("MILO_ARTICLE_VALIDATION",JSON.stringify({index,titleLength:title.length,summaryLength:summary.length,bodyLength:body.length,rawLength:raw.length,rawPreview:raw.slice(0,1200)}));
+     throw Error("콘텐츠 "+index+" 생성 결과 검증 실패: 제목 "+title.length+"자, 요약 "+summary.length+"자, 본문 "+body.length+"자입니다. Gemini 응답 형식 또는 출력 길이를 확인해야 합니다.");
+    }
     return {title,summary,body,tags};
    };
    const articles=[await makeArticle(angle1,1),await makeArticle(angle2,2)];
