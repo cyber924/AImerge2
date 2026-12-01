@@ -21,7 +21,10 @@ export default {
     const url = new URL(request.url);
     if(url.pathname === "/api/gallery" && request.method === "GET") {
       try {
-        const upstream = await fetch("https://image-hub-studio.herestay-4226.chatgpt.site/api/images", {
+        const galleryUrl = new URL("https://imagehub-2vhv.vercel.app/api/public-gallery");
+        const cursor = url.searchParams.get("cursor");
+        if (cursor) galleryUrl.searchParams.set("cursor", cursor);
+        const upstream = await fetch(galleryUrl.toString(), {
           headers: { "accept": "application/json" }
         });
         if (!upstream.ok) return json({ ok: false, error: "이미지 허브 목록 조회 실패 (" + upstream.status + ")" }, 502);
