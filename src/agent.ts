@@ -28,21 +28,34 @@ export async function agentRoute(req:Request,env:Env):Promise<Response|null>{
   if(/AIMerge의 주요 기능|AIMerge 주요 기능|주요 기능을 설명|플랫폼 기능을 설명|플랫폼 소개/.test(message)){
    reply="AIMerge는 AI 기반 지식·콘텐츠 플랫폼입니다.\n\n1. **주제별 콘텐츠 탐색** — AI·기술, 경제·트렌드, 시사·이슈, 여행·라이프, 건강·웰니스 등 분야별 콘텐츠를 탐색하고 상세 페이지에서 읽을 수 있습니다.\n2. **AI 브리핑** — 복잡한 이슈를 핵심과 맥락 중심으로 정리한 브리핑 콘텐츠를 제공합니다.\n3. **맞춤형 지식 발견** — 공개 콘텐츠를 검색하고 관심 분야의 인사이트를 찾아볼 수 있습니다.\n4. **데이터 인사이트** — 데이터와 차트를 통해 주요 흐름을 시각적으로 살펴보는 경험을 제공합니다.\n5. **마일로 에이전트** — AIMerge 사용법과 공개 콘텐츠에 관해 질문할 수 있는 통합형 AI 도우미입니다.\n\n**관리자 기능:** 권한이 부여된 관리자는 AI 콘텐츠 초안 생성, 콘텐츠 편집·발행, 운영 현황 확인 등 관리 작업을 수행할 수 있습니다. 방문자는 공개 콘텐츠와 공개 지식 모드만 이용할 수 있습니다.\n\n처음 이용하신다면 주제별 콘텐츠를 둘러보고, 궁금한 내용은 마일로에게 자연어로 질문해 보세요.";
   }
-  else if(admin&&/(AI\s*브리핑|브리핑).*(초안|작성|생성)|(초안|작성|생성).*(AI\s*브리핑|브리핑)/i.test(message)){
-   const source=await env.DB.prepare("SELECT title,summary,body_md FROM topics WHERE status='published' ORDER BY published_at DESC LIMIT 8").all<any>();
-   if(!source.results?.length){reply="AI 브리핑 초안을 만들 공개 발행 콘텐츠가 아직 없습니다. 먼저 콘텐츠를 발행하면 해당 자료를 근거로 브리핑 초안을 생성할 수 있습니다.";}
-   else{
-    const material=source.results.map((x:any)=>"제목: "+x.title+"\n요약: "+x.summary+"\n본문: "+String(x.body_md||"").slice(0,1200)).join("\n\n---\n\n");
-    const generated=await answer(env,"당신은 AIMerge의 전문 편집자입니다. 아래에 제공된 공개 발행 콘텐츠만 근거로 하나의 통합 AI 브리핑 초안을 한국어로 작성하세요. 외부의 최신 사실, 날짜, 수치, 인용, 출처를 지어내지 마세요. 자료에 없는 내용은 추정하지 마세요. 중복 주제를 묶고 핵심 동향, 배경, 시사점, 확인할 사항 순서로 구성하세요. Markdown 형식으로 작성하고 반드시 다음 형식을 지키세요.\nTITLE: 55자 이내 제목\nSUMMARY: 2~3문장 요약\nBODY: 1000~1600자 본문. 근거가 된 원문 제목을 마지막에 '참고한 AIMerge 콘텐츠'로 열거하세요.\n\n공개 발행 자료:\\n"+material);
-    const title=(generated.match(/TITLE:\s*([^\n]+)/i)?.[1]||"AI 브리핑 · 주요 콘텐츠 핵심 정리").trim().slice(0,220);
-    const summary=(generated.match(/SUMMARY:\s*([\s\S]*?)(?=BODY:|$)/i)?.[1]||"공개 발행 콘텐츠를 바탕으로 주요 흐름과 시사점을 정리한 AI 브리핑 초안입니다.").trim().slice(0,1200);
-    const body=(generated.split(/BODY:/i)[1]||generated).trim();
-    const cat=await env.DB.prepare("SELECT id FROM categories WHERE slug='ai-briefing' OR name LIKE '%AI 브리핑%' LIMIT 1").first<any>();
-    if(!cat)throw Error("AI 브리핑 카테고리를 찾을 수 없습니다.");
-    const id=crypto.randomUUID();
-    await env.DB.prepare("INSERT INTO topics(id,author_id,category_id,title,slug,summary,body_md,content_type,status) VALUES(?,?,?,?,?,?,?,?, 'draft')").bind(id,user!.id,cat.id,title,id,summary,body,"briefing").run();
-    reply="AI 브리핑 초안을 생성해 임시저장했습니다.\n\n제목: "+title+"\n분야: AI 브리핑\n상태: 임시저장\n콘텐츠 ID: "+id+"\n\n관리자 콘텐츠 관리에서 내용을 검토한 뒤 발행해 주세요. 이번 초안은 AIMerge에 이미 공개 발행된 콘텐츠를 근거로 작성했습니다.";
-   }
+  else if(admin&&/(오늘의 콘텐츠|콘텐츠 2개|주제.*(생성|작성)|AI 브리핑 초안 생성|브리핑 초안 생성)/i.test(message)){
+   if(!env.GEMINI_API_KEY||!env.GEMINI_MODEL)throw Error("Cloudflare Workers에 GEMINI_API_KEY와 GEMINI_MODEL을 설정해야 콘텐츠를 생성할 수 있습니다. 오류 문구를 콘텐츠로 저장하지 않습니다.");
+   const cats=await env.DB.prepare("SELECT id,name,slug FROM categories WHERE is_active=1 AND slug NOT IN ('ai-briefing','chart') ORDER BY sort_order").all<any>();
+   const choices=(cats.results||[]).filter((x:any)=>x.name&&x.id);
+   if(!choices.length)throw Error("사용 가능한 콘텐츠 카테고리가 없습니다.");
+   const category=choices[Math.floor(Math.random()*choices.length)];
+   const recent=await env.DB.prepare("SELECT title FROM topics ORDER BY created_at DESC LIMIT 40").all<any>();
+   const recentTitles=(recent.results||[]).map((x:any)=>x.title).filter(Boolean);
+   const topicRaw=await answer(env,"당신은 AIMerge 전문 편집장의 기획자입니다. 선택된 분야 '"+category.name+"'에서 오늘 발행할 가치가 있는 하나의 구체적이고 전문적인 콘텐츠 주제를 정하세요. 기존 제목과 겹치지 말고, 서로 다른 관점의 관련 기사 2개로 확장 가능한 상위 주제를 선택하세요. 실시간 사실이나 확인되지 않은 최신 수치를 지어내지 마세요. 다음 형식만 출력하세요.\nTOPIC: 주제 한 줄\nANGLE1: 첫 번째 콘텐츠의 차별화된 관점\nANGLE2: 두 번째 콘텐츠의 차별화된 관점\n기존 제목: "+recentTitles.join(" / "));
+   if(topicRaw.startsWith("현재 AI 답변 기능이 설정되지 않았습니다."))throw Error(topicRaw);
+   const topic=(topicRaw.match(/TOPIC:\s*([^\n]+)/i)?.[1]||"").trim();
+   const angle1=(topicRaw.match(/ANGLE1:\s*([^\n]+)/i)?.[1]||"시장·산업 구조와 핵심 배경 분석").trim();
+   const angle2=(topicRaw.match(/ANGLE2:\s*([^\n]+)/i)?.[1]||"향후 전망과 기업·소비자에 미치는 영향").trim();
+   if(topic.length<5)throw Error("주제 생성 결과를 확인할 수 없어 저장하지 않았습니다.");
+   const makeArticle=async(angle:string,index:number)=>{
+    const raw=await answer(env,"당신은 AIMerge의 전문 매거진 편집자이자 분야별 전문 필자입니다. 아래 주제로 한국어 전문 콘텐츠 한 편을 작성하세요.\n분야: "+category.name+"\n공통 주제: "+topic+"\n이번 글의 고유 관점: "+angle+"\n다른 글과 제목·논지·사례가 겹치지 않게 작성하세요. 본문은 공백 포함 약 1,500~2,000자, 독창적인 제목, 2~3문장 요약, 명확한 Markdown 소제목 3개 이상으로 구성하세요. 근거 없는 최신 수치·날짜·인용·출처를 만들지 말고, 일반적 분석과 확인된 사실을 구분하세요. 결과는 반드시 다음 형식으로 출력하세요.\nTITLE: 제목\nSUMMARY: 요약\nBODY:\n본문 전체\nTAGS: 태그1, 태그2, 태그3");
+    if(raw.startsWith("현재 AI 답변 기능이 설정되지 않았습니다."))throw Error(raw);
+    const title=(raw.match(/TITLE:\s*([^\n]+)/i)?.[1]||"").trim().slice(0,220);
+    const summary=(raw.match(/SUMMARY:\s*([\s\S]*?)(?=BODY:|$)/i)?.[1]||"").trim().slice(0,1200);
+    const body=(raw.match(/BODY:\s*([\s\S]*?)(?=TAGS:|$)/i)?.[1]||"").trim().slice(0,60000);
+    const tags=(raw.match(/TAGS:\s*([^\n]+)/i)?.[1]||category.name).trim().slice(0,500);
+    if(title.length<5||summary.length<20||body.length<700)throw Error("콘텐츠 "+index+"의 생성 결과가 충분하지 않아 저장하지 않았습니다. 다시 요청해 주세요.");
+    return {title,summary,body,tags};
+   };
+   const articles=[await makeArticle(angle1,1),await makeArticle(angle2,2)];
+   const ids=[crypto.randomUUID(),crypto.randomUUID()];
+   await env.DB.batch(articles.map((a,i)=>env.DB.prepare("INSERT INTO topics(id,author_id,category_id,title,slug,summary,body_md,tags_json,difficulty,content_type,status) VALUES(?,?,?,?,?,?,?,?,?,'standard','draft')").bind(ids[i],user!.id,category.id,a.title,ids[i],a.summary,a.body,JSON.stringify(a.tags.split(",").map(x=>x.trim()).filter(Boolean)), "advanced")));
+   reply="오늘의 콘텐츠 2개를 생성해 임시저장했습니다.\n\n선정 분야: "+category.name+"\n공통 주제: "+topic+"\n\n1. "+articles[0].title+"\n2. "+articles[1].title+"\n\n두 콘텐츠 모두 전문 원고로 작성해 관리자 콘텐츠 관리에 저장했습니다. 내용을 검토한 뒤 '발행 [콘텐츠 ID]' 명령 또는 관리자 콘텐츠 관리에서 공개 발행해 주세요.\n\n콘텐츠 ID\n1. "+ids[0]+"\n2. "+ids[1];
   }
   if(!reply&&admin&&/(플랫폼 현황|운영 현황|통계|콘텐츠 현황)/.test(message)){const [a,c,pub,draft,jobs]=await Promise.all([env.DB.prepare("SELECT count(*) n FROM users").first<any>(),env.DB.prepare("SELECT count(*) n FROM topics").first<any>(),env.DB.prepare("SELECT count(*) n FROM topics WHERE status='published'").first<any>(),env.DB.prepare("SELECT count(*) n FROM topics WHERE status='draft'").first<any>(),env.DB.prepare("SELECT count(*) n FROM ai_jobs WHERE status='failed'").first<any>()]);reply="AIMerge 운영 현황입니다.\n\n- 회원: "+a?.n+"명\n- 전체 콘텐츠: "+c?.n+"건\n- 공개 발행: "+pub?.n+"건\n- 임시저장: "+draft?.n+"건\n- 실패한 AI 작업: "+jobs?.n+"건";}
   else if(admin&&/발행\s+[a-f0-9-]{8,}/i.test(message)){const id=message.match(/발행\s+([a-f0-9-]{8,})/i)?.[1]||"";const r=await env.DB.prepare("UPDATE topics SET status='published',published_at=COALESCE(published_at,datetime('now')),updated_at=datetime('now') WHERE id=? AND status IN ('draft','scheduled')").bind(id).run();reply=r.meta.changes?"콘텐츠를 공개 발행했습니다. ID: "+id:"해당 ID의 임시저장 또는 예약 콘텐츠를 찾지 못했습니다.";}
