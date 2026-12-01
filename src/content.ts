@@ -19,6 +19,46 @@ if(p==="/api/admin/bulk"&&m==="POST"){const b=await req.json() as {ids?:unknown;
 if(p==="/api/admin/ai/titles"&&m==="POST"){const b=await req.json() as Record<string,unknown>;const count=Math.floor(Math.min(10,Math.max(1,Number(b.count)||1)));const recent=await env.DB.prepare("SELECT title FROM topics ORDER BY created_at DESC LIMIT 60").all();const a=await gemini(env,"한국어 지식 매거진 주제 "+count+"개. 분야:"+str(b.category)+" 키워드:"+str(b.keyword)+" 유형:"+str(b.type)+" 난이도:"+str(b.difficulty)+" 기존 제목 중복 금지:"+JSON.stringify(recent.results)+" JSON {titles:[{title,summary}]} 반환. 확인되지 않은 최신 정보 금지.");const titles=Array.isArray(a.titles)?a.titles.slice(0,count).map(x=>({title:str(x?.title,220),summary:str(x?.summary,1000)})).filter(x=>x.title):[];if(!titles.length)throw Error("주제 생성 결과 없음");return json({ok:true,data:titles});}
 if(p==="/api/admin/ai/body"&&m==="POST"){const b=await req.json() as Record<string,unknown>;const title=str(b.title,220),category=str(b.category,80),type=str(b.type,20),difficulty=str(b.difficulty,20);if(!title||!category)return json({ok:false,error:"주제와 분야를 입력하세요."},400);const input=JSON.stringify({title,category,type,difficulty,version:1,model:env.GEMINI_MODEL});const cached=await env.DB.prepare("SELECT result_json FROM ai_jobs WHERE job_type='body' AND input_json=? AND status='succeeded' ORDER BY created_at DESC LIMIT 1").bind(input).first<{result_json:string}>();if(cached)return json({ok:true,data:JSON.parse(cached.result_json),cached:true});const id=crypto.randomUUID();await env.DB.prepare("INSERT INTO ai_jobs(id,requested_by,job_type,status,input_json,model,attempts,started_at) VALUES(?,?,'body','running',?,?,1,datetime('now'))").bind(id,user.id,input,env.GEMINI_MODEL||null).run();try{const a=await gemini(env,"한국어 전문 지식 기사 작성. 제목:"+title+" 분야:"+category+" 유형:"+type+" 난이도:"+difficulty+" . 본문 1500~2000자, Markdown 소제목, 사실과 의견 구분, 확인하지 않은 출처나 최신 수치 생성 금지. JSON {summary:string,body_md:string,tags:string[]} 반환.");const data={summary:str(a.summary,1500),body_md:str(a.body_md,60000),tags:Array.isArray(a.tags)?a.tags.map(x=>str(x,60)).filter(Boolean).join(", "):""};if(!data.body_md)throw Error("본문 생성 결과 없음");await env.DB.prepare("UPDATE ai_jobs SET status='succeeded',result_json=?,completed_at=datetime('now') WHERE id=?").bind(JSON.stringify(data),id).run();return json({ok:true,data});}catch(e){await env.DB.prepare("UPDATE ai_jobs SET status='failed',error_message=?,completed_at=datetime('now') WHERE id=?").bind(e instanceof Error?e.message:"오류",id).run();throw e;}}
 if(p==="/api/admin/users"&&m==="GET"){const r=await env.DB.prepare("SELECT id,email,display_name,role,status,points,level,created_at FROM users ORDER BY created_at DESC LIMIT 100").all();return json({ok:true,data:r.results});}
+
+// Public engagement: comments, likes and ratings
+const interaction=p.match(/^\/api\/topics\/([a-zA-Z0-9-]+)\/(comments|like|rating|interactions)$/);
+if(interaction){
+ const topicId=interaction[1],kind=interaction[2];
+ const topic=await env.DB.prepare("SELECT id FROM topics WHERE id=? AND status='published'").bind(topicId).first();
+ if(!topic)return json({ok:false,error:"콘텐츠가 없습니다."},404);
+ if(kind==="interactions"&&m==="GET"){
+  const [comments,likes,rating]=await Promise.all([
+   env.DB.prepare("SELECT c.id,c.body,c.created_at,u.display_name FROM comments c JOIN users u ON u.id=c.user_id WHERE c.topic_id=? AND c.status='visible' ORDER BY c.created_at DESC LIMIT 50").bind(topicId).all(),
+   env.DB.prepare("SELECT count(*) n FROM likes WHERE topic_id=?").bind(topicId).first<{n:number}>(),
+   env.DB.prepare("SELECT avg(score) average,count(*) n FROM ratings WHERE topic_id=?").bind(topicId).first<{average:number|null;n:number}>()
+  ]);
+  return json({ok:true,comments:comments.results,likes:likes?.n||0,rating:rating?.average||0,ratingCount:rating?.n||0});
+ }
+ const user=await currentUser(req,env);
+ if(!user)return json({ok:false,error:"로그인 후 이용할 수 있습니다."},401);
+ if(m!=="POST"||req.headers.get("origin")!==u.origin||!req.headers.get("content-type")?.startsWith("application/json"))return json({ok:false,error:"잘못된 요청입니다."},403);
+ const b=await req.json() as Record<string,unknown>;
+ if(kind==="comments"){
+  const body=str(b.body,2000);if(body.length<2)return json({ok:false,error:"댓글을 2자 이상 입력하세요."},400);
+  const id=crypto.randomUUID();
+  await env.DB.batch([
+   env.DB.prepare("INSERT INTO comments(id,topic_id,user_id,body) VALUES(?,?,?,?)").bind(id,topicId,user.id,body),
+   env.DB.prepare("UPDATE topics SET comment_count=comment_count+1 WHERE id=?").bind(topicId)
+  ]);
+  return json({ok:true,id});
+ }
+ if(kind==="like"){
+  const old=await env.DB.prepare("SELECT topic_id FROM likes WHERE topic_id=? AND user_id=?").bind(topicId,user.id).first();
+  if(old){await env.DB.prepare("DELETE FROM likes WHERE topic_id=? AND user_id=?").bind(topicId,user.id).run();return json({ok:true,liked:false});}
+  await env.DB.prepare("INSERT INTO likes(topic_id,user_id) VALUES(?,?)").bind(topicId,user.id).run();
+  return json({ok:true,liked:true});
+ }
+ if(kind==="rating"){
+  const score=Math.floor(Number(b.score));if(score<1||score>5)return json({ok:false,error:"평점은 1~5점으로 입력하세요."},400);
+  await env.DB.prepare("INSERT INTO ratings(topic_id,user_id,score) VALUES(?,?,?) ON CONFLICT(topic_id,user_id) DO UPDATE SET score=excluded.score,created_at=datetime('now')").bind(topicId,user.id,score).run();
+  return json({ok:true});
+ }
+}
 return json({ok:false,error:"없는 API"},404);
 }catch(e){console.error("content API",e);return json({ok:false,error:e instanceof Error&&p.startsWith("/api/admin/ai/")?e.message:"처리 중 오류가 발생했습니다."},500);}}
 export async function publishDue(env:Env){await env.DB.prepare("UPDATE topics SET status='published',published_at=datetime('now'),updated_at=datetime('now') WHERE status='scheduled' AND scheduled_at<=datetime('now')").run();}
