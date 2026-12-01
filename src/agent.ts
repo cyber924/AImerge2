@@ -33,7 +33,7 @@ export async function agentRoute(req:Request,env:Env):Promise<Response|null>{
    if(!source.results?.length){reply="AI 브리핑 초안을 만들 공개 발행 콘텐츠가 아직 없습니다. 먼저 콘텐츠를 발행하면 해당 자료를 근거로 브리핑 초안을 생성할 수 있습니다.";}
    else{
     const material=source.results.map((x:any)=>"제목: "+x.title+"\n요약: "+x.summary+"\n본문: "+String(x.body_md||"").slice(0,1200)).join("\n\n---\n\n");
-    const generated=await answer(env,"당신은 AIMerge의 전문 편집자입니다. 아래에 제공된 공개 발행 콘텐츠만 근거로 하나의 통합 AI 브리핑 초안을 한국어로 작성하세요. 외부의 최신 사실, 날짜, 수치, 인용, 출처를 지어내지 마세요. 자료에 없는 내용은 추정하지 마세요. 중복 주제를 묶고 핵심 동향, 배경, 시사점, 확인할 사항 순서로 구성하세요. Markdown 형식으로 작성하고 반드시 다음 형식을 지키세요.\\nTITLE: 55자 이내 제목\\nSUMMARY: 2~3문장 요약\\nBODY: 1000~1600자 본문. 근거가 된 원문 제목을 마지막에 '참고한 AIMerge 콘텐츠'로 열거하세요.\\n\\n공개 발행 자료:\\n"+material);
+    const generated=await answer(env,"당신은 AIMerge의 전문 편집자입니다. 아래에 제공된 공개 발행 콘텐츠만 근거로 하나의 통합 AI 브리핑 초안을 한국어로 작성하세요. 외부의 최신 사실, 날짜, 수치, 인용, 출처를 지어내지 마세요. 자료에 없는 내용은 추정하지 마세요. 중복 주제를 묶고 핵심 동향, 배경, 시사점, 확인할 사항 순서로 구성하세요. Markdown 형식으로 작성하고 반드시 다음 형식을 지키세요.\nTITLE: 55자 이내 제목\nSUMMARY: 2~3문장 요약\nBODY: 1000~1600자 본문. 근거가 된 원문 제목을 마지막에 '참고한 AIMerge 콘텐츠'로 열거하세요.\n\n공개 발행 자료:\\n"+material);
     const title=(generated.match(/TITLE:\s*([^\n]+)/i)?.[1]||"AI 브리핑 · 주요 콘텐츠 핵심 정리").trim().slice(0,220);
     const summary=(generated.match(/SUMMARY:\s*([\s\S]*?)(?=BODY:|$)/i)?.[1]||"공개 발행 콘텐츠를 바탕으로 주요 흐름과 시사점을 정리한 AI 브리핑 초안입니다.").trim().slice(0,1200);
     const body=(generated.split(/BODY:/i)[1]||generated).trim();
