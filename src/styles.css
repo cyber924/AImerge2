@@ -86,3 +86,8 @@
 .article-inline-image figcaption{margin-top:7px;text-align:center;font-size:11px;color:#8790a0}
 @media(max-width:900px){.admin-image-grid{grid-template-columns:repeat(6,minmax(0,1fr))}}
 @media(max-width:640px){.admin-image-grid{grid-template-columns:repeat(4,minmax(0,1fr))}.image-edit-row{grid-template-columns:1fr}.admin-image-picker{padding:14px}}
+
+
+/* Destructive action affordance */
+.studio-panel button.danger,.table-scroll button.danger{color:#b42318;border-color:#f2c7c3;background:#fff7f6}
+.studio-panel button.danger:hover,.table-scroll button.danger:hover{background:#feeceb;border-color:#e9a39d}
