@@ -23,20 +23,27 @@ function normalize(raw:unknown):GalleryImage[]{
  }).filter(x=>/^https:\/\//i.test(x.imageUrl));
 }
 const tokens=(s:string)=>s.toLowerCase().split(/[^가-힣a-z0-9]+/i).filter(x=>x.length>=2&&!["오늘의","콘텐츠","분석","전망","시장","구조","기반","관련","대한","그리고","에서","으로","위한"].includes(x));
-export async function findRelevantPublicImage(category:string,title:string,exclude:string[]=[]):Promise<string|null>{
- try{
-  const all:GalleryImage[]=[];let cursor:string|null=null;const seen=new Set<string>();
+let galleryCache:{at:number;items:GalleryImage[]}|null=null;
+let galleryLoading:Promise<GalleryImage[]>|null=null;
+async function loadGallery():Promise<GalleryImage[]>{
+ if(galleryCache&&Date.now()-galleryCache.at<5*60*1000)return galleryCache.items;
+ if(galleryLoading)return galleryLoading;
+ galleryLoading=(async()=>{const all:GalleryImage[]=[];let cursor:string|null=null;const seen=new Set<string>();
   for(let page=0;page<15;page++){
    const url=new URL(galleryEndpoint);if(cursor)url.searchParams.set("cursor",cursor);
    const response=await fetch(url.toString(),{headers:{accept:"application/json"}});
    if(!response.ok)break;
-   const raw=await response.json() as unknown;
-   const batch=normalize(raw);const ids=new Set(all.map(x=>x.id));
+   const raw=await response.json() as unknown;const batch=normalize(raw);const ids=new Set(all.map(x=>x.id));
    all.push(...batch.filter(x=>!ids.has(x.id)));
-   const next=rowsOf(raw).cursor;
-   if(!next||seen.has(next)||batch.length===0)break;
-   seen.add(next);cursor=next;
+   const next=rowsOf(raw).cursor;if(!next||seen.has(next)||batch.length===0)break;seen.add(next);cursor=next;
   }
+  galleryCache={at:Date.now(),items:all};return all;
+ })().finally(()=>{galleryLoading=null;});
+ return galleryLoading;
+}
+export async function findRelevantPublicImage(category:string,title:string,exclude:string[]=[]):Promise<string|null>{
+ try{
+  const all=await loadGallery();
   const available=all.filter(x=>!exclude.includes(x.imageUrl));
   if(!available.length)return null;
   const wanted=tokens(category+" "+title);
