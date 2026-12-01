@@ -8,7 +8,7 @@ const publicWhere=" WHERE t.status='published' AND c.is_active=1 ";
 async function gemini(env:Env,prompt:string){if(!env.GEMINI_API_KEY||!env.GEMINI_MODEL)throw Error("Cloudflare에 GEMINI_API_KEY 및 GEMINI_MODEL을 설정하세요.");const model=env.GEMINI_MODEL.replace(/^models\//,"");if(!/^gemini-[a-z0-9.-]+$/.test(model))throw Error("모델명 오류");const r=await fetch("https://generativelanguage.googleapis.com/v1beta/models/"+model+":generateContent",{method:"POST",headers:{"content-type":"application/json","x-goog-api-key":env.GEMINI_API_KEY},body:JSON.stringify({contents:[{parts:[{text:prompt}]}],generationConfig:{responseMimeType:"application/json",maxOutputTokens:8192}})});if(!r.ok)throw Error("Gemini 호출 실패: "+r.status);const d=await r.json() as {candidates?:{content?:{parts?:{text?:string;thought?:boolean}[]}}[]};return JSON.parse(d.candidates?.[0]?.content?.parts?.filter(x=>!x.thought).map(x=>x.text||"").join("")||"") as Record<string,unknown>;}
 export async function contentRoute(req:Request,env:Env):Promise<Response|null>{const u=new URL(req.url),p=u.pathname,m=req.method;try{
 if(p==="/api/topics"&&m==="GET"){const c=str(u.searchParams.get("category"),80),q=str(u.searchParams.get("q"),100),page=Math.min(10000,Math.max(1,parseInt(u.searchParams.get("page")||"1")||1)),limit=Math.min(50,Math.max(1,parseInt(u.searchParams.get("limit")||"12")||12));const w=publicWhere+(c?" AND c.slug=?":"")+(q?" AND (t.title LIKE ? OR t.summary LIKE ?)":"");const args=[...(c?[c]:[]),...(q?["%"+q+"%","%"+q+"%"]:[])];const [r,n]=await Promise.all([env.DB.prepare("SELECT "+fields+join+w+" ORDER BY t.published_at DESC,t.id LIMIT ? OFFSET ?").bind(...args,limit,(page-1)*limit).all(),env.DB.prepare("SELECT count(*) n"+join+w).bind(...args).first()]);return json({ok:true,data:r.results,total:n?.n});}
-const detail=p.match(/^\/api\/topics\/([a-zA-Z0-9-]+)$/);if(detail&&m==="GET"){const row=await env.DB.prepare("SELECT "+fields+",t.body_md,t.tags_json"+join+publicWhere+" AND t.id=?").bind(detail[1]).first();if(!row)return json({ok:false,error:"콘텐츠가 없습니다."},404);return json({ok:true,data:row});}
+const detail=p.match(/^\/api\/topics\/([a-zA-Z0-9-]+)$/);if(detail&&m==="GET"){await env.DB.prepare("UPDATE topics SET view_count=view_count+1 WHERE id=? AND status='published'").bind(detail[1]).run();const row=await env.DB.prepare("SELECT "+fields+",t.body_md,t.tags_json"+join+publicWhere+" AND t.id=?").bind(detail[1]).first();if(!row)return json({ok:false,error:"콘텐츠가 없습니다."},404);return json({ok:true,data:row});}
 if(!p.startsWith("/api/admin/"))return null;
 const user=await currentUser(req,env);if(!user||user.role!=="admin"||user.email!=="cyber924@naver.com")return json({ok:false,error:"관리자 권한이 필요합니다."},403);
 if(m!=="GET"&&(req.headers.get("origin")!==u.origin||!req.headers.get("content-type")?.startsWith("application/json")))return json({ok:false,error:"잘못된 요청입니다."},403);
@@ -27,12 +27,14 @@ if(interaction){
  const topic=await env.DB.prepare("SELECT id FROM topics WHERE id=? AND status='published'").bind(topicId).first();
  if(!topic)return json({ok:false,error:"콘텐츠가 없습니다."},404);
  if(kind==="interactions"&&m==="GET"){
-  const [comments,likes,rating]=await Promise.all([
+  const viewer=await currentUser(req,env);
+  const [comments,likes,rating,myLike]=await Promise.all([
    env.DB.prepare("SELECT c.id,c.body,c.created_at,u.display_name FROM comments c JOIN users u ON u.id=c.user_id WHERE c.topic_id=? AND c.status='visible' ORDER BY c.created_at DESC LIMIT 50").bind(topicId).all(),
    env.DB.prepare("SELECT count(*) n FROM likes WHERE topic_id=?").bind(topicId).first<{n:number}>(),
-   env.DB.prepare("SELECT avg(score) average,count(*) n FROM ratings WHERE topic_id=?").bind(topicId).first<{average:number|null;n:number}>()
+   env.DB.prepare("SELECT avg(score) average,count(*) n FROM ratings WHERE topic_id=?").bind(topicId).first<{average:number|null;n:number}>(),
+   viewer?env.DB.prepare("SELECT topic_id FROM likes WHERE topic_id=? AND user_id=?").bind(topicId,viewer.id).first():Promise.resolve(null)
   ]);
-  return json({ok:true,comments:comments.results,likes:likes?.n||0,rating:rating?.average||0,ratingCount:rating?.n||0});
+  return json({ok:true,comments:comments.results,likes:likes?.n||0,liked:!!myLike,rating:rating?.average||0,ratingCount:rating?.n||0});
  }
  const user=await currentUser(req,env);
  if(!user)return json({ok:false,error:"로그인 후 이용할 수 있습니다."},401);
