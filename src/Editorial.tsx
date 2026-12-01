@@ -1,6 +1,6 @@
 import {useEffect,useRef,useState} from "react";
 import type {FormEvent} from "react";
-import {BookOpen,FileText,LayoutDashboard,Users,Sparkles,Trash2,Plus,Search,ArrowUpRight,Clock,Eye,Settings,Image as ImageIcon,X,Share2,ListTree,ChevronRight,Copy,Check,TrendingUp,CalendarClock} from "lucide-react";
+import {BookOpen,FileText,LayoutDashboard,Users,Sparkles,Trash2,Plus,Search,ArrowUpRight,Eye,Settings,Image as ImageIcon,X,Share2,ListTree,ChevronRight,Copy,Check,TrendingUp,CalendarClock} from "lucide-react";
 import {fetchAllGallery} from "./Gallery";
 type GalleryAsset=Awaited<ReturnType<typeof fetchAllGallery>>[number];
 export type Category={id:string;name:string;slug:string;description:string;icon:string};
@@ -61,7 +61,7 @@ function Engagement({id}:{id:string}){
 function ArticleAdSlot(){
  const[ad,setAd]=useState<{id:string;title:string;description:string;image_url:string|null;target_url:string|null}|null>(null);
  const[loaded,setLoaded]=useState(false);
- useEffect(()=>{let active=true;fetch("/api/ads/article-sidebar",{cache:"no-store"}).then(r=>r.json()).then(x=>{if(active){if(x.ok)setAd(x.data||null);setLoaded(true);}}).catch(()=>{if(active)setLoaded(true);});return()=>{active=false};},[]);
+ useEffect(()=>{let active=true;fetch("/api/ads/article-sidebar",{cache:"no-store"}).then(r=>r.json() as Promise<{ok:boolean;data:{id:string;title:string;description:string;image_url:string|null;target_url:string|null}|null}>).then(x=>{if(active){if(x.ok)setAd(x.data||null);setLoaded(true);}}).catch(()=>{if(active)setLoaded(true);});return()=>{active=false};},[]);
  async function click(){if(ad?.id)try{await fetch("/api/ads/click",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({ad_id:ad.id})});}catch{}}
  if(!loaded)return <aside className="article-ad-slot"><div className="ad-skeleton"/></aside>;
  if(!ad)return <aside className="article-ad-slot"><div className="article-ad-sample"><small>ADVERTISEMENT · SAMPLE</small><div className="ad-sample-art"><Sparkles size={29}/><span>KNOWLEDGE<br/>MEETS IDEAS</span></div><span className="ad-sample-label">AIMerge PARTNER</span><h3>당신의 다음 인사이트를 발견하세요</h3><p>브랜드와 지식을 연결하는 프리미엄 파트너십을 만나보세요.</p><a href="/about">광고 제휴 안내 <ArrowUpRight size={13}/></a></div></aside>;
@@ -74,8 +74,9 @@ export function Detail({id,category}:{id:string;category:string}){
  if(error)return <section className="section empty">{error}</section>;
  if(!t)return <section className="section empty">콘텐츠 로딩 중…</section>;
  const headings=t.body_md.split("\n").map(line=>line.match(/^#{1,6}\s+(.+)$/)).filter(Boolean).map((m:any,i)=>({id:"article-section-"+i,title:m[1].replace(/\*\*/g,""),level:(t.body_md.split("\n").filter(line=>/^#{1,6}\s+/.test(line))[i].match(/^#+/)||["##"])[0].length}));
- const tags=tagsOf(t).split(",").map(x=>x.trim()).filter(Boolean);
- async function share(){try{if(navigator.share){await navigator.share({title:t.title,text:t.summary,url:location.href});}else{await navigator.clipboard.writeText(location.href);setCopied(true);window.setTimeout(()=>setCopied(false),2200);}}catch{try{await navigator.clipboard.writeText(location.href);setCopied(true);window.setTimeout(()=>setCopied(false),2200);}catch{setError("공유 링크를 복사하지 못했습니다.");}}}
+ const topic=t;
+ const tags=tagsOf(topic).split(",").map(x=>x.trim()).filter(Boolean);
+ async function share(){try{if(navigator.share){await navigator.share({title:topic.title,text:topic.summary,url:location.href});}else{await navigator.clipboard.writeText(location.href);setCopied(true);window.setTimeout(()=>setCopied(false),2200);}}catch{try{await navigator.clipboard.writeText(location.href);setCopied(true);window.setTimeout(()=>setCopied(false),2200);}catch{setError("공유 링크를 복사하지 못했습니다.");}}}
  return <main className="editorial-detail">
   <nav className="reading-breadcrumb" aria-label="breadcrumb"><a href="/">홈</a><ChevronRight size={13}/><a href={"/"+t.category_slug}>{t.category_name}</a><ChevronRight size={13}/><span>인사이트</span></nav>
   <header className="reading-hero">
