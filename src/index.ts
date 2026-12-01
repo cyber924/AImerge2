@@ -19,6 +19,28 @@ const json = (data: unknown, status = 200) => new Response(JSON.stringify(data),
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
+    if (url.pathname === "/robots.txt" && request.method === "GET") {
+      const body = "User-agent: *\\nAllow: /\\nDisallow: /admin\\nDisallow: /login\\nDisallow: /register\\nSitemap: " + url.origin + "/sitemap.xml\\n";
+      return new Response(body, { headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "public, max-age=3600" } });
+    }
+    if (url.pathname === "/sitemap.xml" && request.method === "GET") {
+      try {
+        const [topics, categories] = await Promise.all([
+          env.DB.prepare("SELECT t.id,t.published_at,c.slug FROM topics t JOIN categories c ON c.id=t.category_id WHERE t.status='published' AND c.is_active=1 ORDER BY t.published_at DESC LIMIT 10000").all<{id:string;published_at:string|null;slug:string}>(),
+          env.DB.prepare("SELECT slug FROM categories WHERE is_active=1 ORDER BY sort_order ASC").all<{slug:string}>()
+        ]);
+        const esc = (v:string) => v.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
+        const entries = new Map<string,string>();
+        for (const c of categories.results || []) entries.set("/"+c.slug, "");
+        for (const t of topics.results || []) entries.set("/"+t.slug+"/"+t.id, t.published_at || "");
+        const urls = Array.from(entries.entries()).map(([path,lastmod]) => "<url><loc>"+esc(url.origin+path)+"</loc>"+(lastmod?"<lastmod>"+esc(new Date(lastmod.replace(" ","T")+"Z").toISOString().slice(0,10))+"</lastmod>":"")+"</url>").join("");
+        const xml = '<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'+urls+'</urlset>';
+        return new Response(xml, { headers: { "content-type": "application/xml; charset=utf-8", "cache-control": "public, max-age=3600" } });
+      } catch (error) {
+        console.error("sitemap generation failed", error);
+        return new Response("Sitemap temporarily unavailable", { status: 503, headers: { "content-type": "text/plain; charset=utf-8" } });
+      }
+    }
     if(url.pathname === "/api/gallery" && request.method === "GET") {
       try {
         const galleryUrl = new URL("https://imagehub-2vhv.vercel.app/api/public-gallery");
