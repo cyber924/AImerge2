@@ -2,6 +2,7 @@
 
 import { authRoute } from './auth';
 import {contentRoute,publishDue} from './content';
+import {agentRoute} from './agent';
 interface Env {
   ADMIN_SETUP_KEY?: string;
   GEMINI_API_KEY?: string;
@@ -19,6 +20,7 @@ export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     if(url.pathname.startsWith("/api/auth/")) return authRoute(request,env);
+    const agent=await agentRoute(request,env); if(agent)return agent;
     const result=await contentRoute(request,env); if(result)return result;
     if (url.pathname === "/api/health") {
       return json({ ok: true, service: "aimerge2-api", version: "0.1.0", timestamp: new Date().toISOString() });
