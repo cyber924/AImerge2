@@ -19,6 +19,21 @@ const json = (data: unknown, status = 200) => new Response(JSON.stringify(data),
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
+    if(url.pathname === "/api/gallery" && request.method === "GET") {
+      try {
+        const upstream = await fetch("https://image-hub-studio.herestay-4226.chatgpt.site/api/images", {
+          headers: { "accept": "application/json" }
+        });
+        if (!upstream.ok) return json({ ok: false, error: "이미지 허브 목록 조회 실패 (" + upstream.status + ")" }, 502);
+        const data: unknown = await upstream.json();
+        return new Response(JSON.stringify({ ok: true, data }), {
+          headers: { "content-type": "application/json; charset=utf-8", "cache-control": "public, max-age=120, s-maxage=300" }
+        });
+      } catch (error) {
+        console.error("image gallery proxy", error);
+        return json({ ok: false, error: "이미지 허브에 연결할 수 없습니다." }, 502);
+      }
+    }
     if(url.pathname.startsWith("/api/auth/")) return authRoute(request,env);
     const agent=await agentRoute(request,env); if(agent)return agent;
     const result=await contentRoute(request,env); if(result)return result;
